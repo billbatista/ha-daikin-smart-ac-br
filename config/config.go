@@ -27,6 +27,7 @@ type Devices struct {
 	UniqueId       string   `yaml:"unique_id"`
 	OperationModes []string `yaml:"operation_modes,omitempty"`
 	FanModes       []string `yaml:"fan_modes,omitempty"`
+	PresetModes    []string `yaml:"preset_modes,omitempty"`
 }
 
 func NewConfig(filePath string) (*Config, error) {

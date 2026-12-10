@@ -15,8 +15,13 @@ devices:
       - cool
     fan_modes:
       - auto
+      - quiet
       - low
       - high
+    preset_modes:
+      - boost
+      - eco
+      - comfort
 
   - name: Escritório
     unique_id: daikinescritorio01
