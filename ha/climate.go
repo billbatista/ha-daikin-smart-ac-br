@@ -15,8 +15,20 @@ import (
 )
 
 var (
-	DefaultFanModes       = []string{"auto", "low", "medium", "high"}
+	DefaultFanModes       = []string{"auto", "quiet", "low", "medium", "high"}
 	DefaultOperationModes = []string{"auto", "off", "cool", "heat", "dry", "fan_only"}
+	// DefaultPresetModes are the remote control special modes: turbo (powerchill),
+	// economia (econo) and conforto (coanda). "none" is implicit in Home Assistant.
+	DefaultPresetModes = []string{PresetBoost, PresetEco, PresetComfort}
+)
+
+const (
+	PresetNone    = "none"
+	PresetBoost   = "boost"
+	PresetEco     = "eco"
+	PresetComfort = "comfort"
+
+	FanModeQuiet = "quiet"
 )
 
 type Climate struct {
@@ -36,6 +48,9 @@ type Climate struct {
 	SwingModeStateTopic          string   `json:"swing_mode_state_topic"`
 	SwingModeCommandTopic        string   `json:"swing_mode_command_topic"`
 	SwingModes                   []string `json:"swing_modes"`
+	PresetModes                  []string `json:"preset_modes"`
+	PresetModeCommandTopic       string   `json:"preset_mode_command_topic"`
+	PresetModeStateTopic         string   `json:"preset_mode_state_topic"`
 	AvailabilityTopic            string   `json:"availability_topic"`
 	Device                       Device   `json:"device"`
 	daikinClient                 *daikin.Client
@@ -49,12 +64,15 @@ type Device struct {
 	Manufacturer string `json:"manufacturer"`
 }
 
-func NewClimate(daikinClient *daikin.Client, mqttClient pahomqtt.Client, name string, uniqueId string, modes []string, fanModes []string) *Climate {
+func NewClimate(daikinClient *daikin.Client, mqttClient pahomqtt.Client, name string, uniqueId string, modes []string, fanModes []string, presetModes []string) *Climate {
 	if len(modes) == 0 {
 		modes = DefaultOperationModes
 	}
 	if len(fanModes) == 0 {
 		fanModes = DefaultFanModes
+	}
+	if len(presetModes) == 0 {
+		presetModes = DefaultPresetModes
 	}
 	uniqueId = strings.ToLower(uniqueId)
 
@@ -77,6 +95,9 @@ func NewClimate(daikinClient *daikin.Client, mqttClient pahomqtt.Client, name st
 		SwingModes:                   []string{"on", "off"},
 		SwingModeCommandTopic:        fmt.Sprintf("daikin/%s/swing_mode/set", uniqueId),
 		SwingModeStateTopic:          fmt.Sprintf("daikin/%s/swing_mode/state", uniqueId),
+		PresetModes:                  presetModes,
+		PresetModeCommandTopic:       fmt.Sprintf("daikin/%s/preset_mode/set", uniqueId),
+		PresetModeStateTopic:         fmt.Sprintf("daikin/%s/preset_mode/state", uniqueId),
 		AvailabilityTopic:            fmt.Sprintf("daikin/%s/availability", uniqueId),
 		Device: Device{
 			Name:         name,
@@ -154,6 +175,20 @@ func (c *Climate) StateUpdate(ctx context.Context) {
 				slog.ErrorContext(ctx, "failed to publish ac target temperature state", slog.Any("error", token.Error()))
 			}
 			slog.InfoContext(ctx, "target temperature updated", slog.String("target_temperature", targetTemp), slog.String("device", c.UniqueId))
+
+			presetMode := parsePreset(v.Port1)
+			token = c.mqtt.Publish(c.PresetModeStateTopic, 0, false, presetMode)
+			if token.Error() != nil {
+				slog.ErrorContext(ctx, "failed to publish ac preset mode state", slog.Any("error", token.Error()))
+			}
+			slog.InfoContext(ctx, "preset mode updated",
+				slog.String("preset_mode", presetMode),
+				slog.Int("powerchill", v.Port1.Powerchill),
+				slog.Int("econo", v.Port1.Econo),
+				slog.Int("coanda", v.Port1.Coanda),
+				slog.Int("fan", int(v.Port1.Fan)),
+				slog.String("device", c.UniqueId),
+			)
 		}
 	}()
 }
@@ -196,6 +231,16 @@ func (c *Climate) CommandSubscriptions() {
 			slog.Error("error subscribing", slog.Any("error", swingMode.Error()))
 		} else {
 			slog.Info("subscribed to topic", slog.String("topic", c.SwingModeCommandTopic))
+		}
+	}()
+
+	presetMode := c.mqtt.Subscribe(c.PresetModeCommandTopic, 0, c.handlePresetMode)
+	go func() {
+		_ = presetMode.Wait()
+		if presetMode.Error() != nil {
+			slog.Error("error subscribing", slog.Any("error", presetMode.Error()))
+		} else {
+			slog.Info("subscribed to topic", slog.String("topic", c.PresetModeCommandTopic))
 		}
 	}()
 }
@@ -255,13 +300,14 @@ func (c *Climate) handleFanMode(_ pahomqtt.Client, msg pahomqtt.Message) {
 	defer cancel()
 	translate := map[string]daikin.Fan{
 		"auto":   17,
+		"quiet":  18,
 		"low":    3,
 		"medium": 5,
 		"high":   7,
 	}
 	value, ok := translate[string(msg.Payload())]
 	if !ok {
-		slog.Error("unknown value for fan mode", slog.Int("value", int(value)))
+		slog.Error("unknown value for fan mode", slog.String("payload", string(msg.Payload())))
 		return
 	}
 	slog.Debug("set fan mode received", slog.String("value", value.String()))
@@ -355,6 +401,60 @@ func (c *Climate) handleswingMode(_ pahomqtt.Client, msg pahomqtt.Message) {
 	}
 }
 
+func (c *Climate) handlePresetMode(_ pahomqtt.Client, msg pahomqtt.Message) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	payload := string(msg.Payload())
+	slog.Debug("set preset mode received", slog.String("payload", payload))
+
+	state, ok := presetState(payload)
+	if !ok {
+		slog.Error("unknown preset mode value", slog.String("payload", payload))
+		return
+	}
+	_, err := c.daikinClient.SetState(ctx, daikin.DesiredState{Port1: state})
+	if err != nil {
+		slog.Error("failed to send preset mode to ac", slog.String("device", c.Device.Name), slog.Any("error", err))
+	}
+}
+
+// presetState translates a Home Assistant preset into the device flags.
+// The presets are mutually exclusive, so the other flags are always cleared.
+func presetState(preset string) (daikin.PortState, bool) {
+	var powerchill, econo, coanda int
+	switch preset {
+	case PresetNone:
+	case PresetBoost:
+		powerchill = 1
+	case PresetEco:
+		econo = 1
+	case PresetComfort:
+		coanda = 1
+	default:
+		return daikin.PortState{}, false
+	}
+	return daikin.PortState{
+		Powerchill: &powerchill,
+		Econo:      &econo,
+		Coanda:     &coanda,
+	}, true
+}
+
+// parsePreset translates the device flags into a Home Assistant preset.
+func parsePreset(p daikin.Port) string {
+	switch {
+	case p.Powerchill == 1:
+		return PresetBoost
+	case p.Econo == 1:
+		return PresetEco
+	case p.Coanda == 1:
+		return PresetComfort
+	default:
+		return PresetNone
+	}
+}
+
 func (c *Climate) parseSwing(i int) string {
 	switch i {
 	case 0:
@@ -376,6 +476,8 @@ func (c *Climate) parseFanMode(f daikin.Fan) string {
 		return "high"
 	case 17:
 		return "auto"
+	case 18:
+		return FanModeQuiet
 	default:
 		return ""
 	}

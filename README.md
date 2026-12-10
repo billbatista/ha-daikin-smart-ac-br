@@ -45,9 +45,11 @@ operation_modes:
   - fan_only
 ```
 
-- fan_modes (**opcional**): modos de ventilação do aparelho. Se não informado, a lista padrão é utilizada: `auto`, `low`, `medium`, `high`
+- fan_modes (**opcional**): modos de ventilação do aparelho. Se não informado, a lista padrão é utilizada: `auto`, `quiet`, `low`, `medium`, `high`
 
-Detalhes sobre os modos de ventilação: a lista é baseada nos modos suportados pelo Home Assistant. O aparelho de ar condicionado em si suporta mais modos. Alguns foram agrupados (baixo e média-baixa: low) e outros ainda precisam ser implementados, como o modo silencioso.
+Detalhes sobre os modos de ventilação: a lista é baseada nos modos suportados pelo Home Assistant. O aparelho de ar condicionado em si suporta mais modos. Alguns foram agrupados (baixo e média-baixa: low). O modo silencioso do controle remoto é o `quiet`.
+
+- preset_modes (**opcional**): modos especiais do controle remoto, expostos como predefinições (presets) no Home Assistant. Se não informado, a lista padrão é utilizada: `boost` (modo turbo), `eco` (modo economia), `comfort` (modo conforto). Apenas um pode estar ativo por vez; selecione `none` no Home Assistant para desativar.
 
 # Como executar
 

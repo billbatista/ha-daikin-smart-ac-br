@@ -53,7 +53,7 @@ func Server(ctx context.Context) error {
 			return err
 		}
 		client := daikin.NewClient(url, secretKey)
-		ac := ha.NewClimate(client, mqttClient, d.Name, d.UniqueId, d.OperationModes, d.FanModes)
+		ac := ha.NewClimate(client, mqttClient, d.Name, d.UniqueId, d.OperationModes, d.FanModes, d.PresetModes)
 
 		var wg sync.WaitGroup
 		wg.Add(1)
